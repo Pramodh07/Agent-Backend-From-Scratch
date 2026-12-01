@@ -8,6 +8,7 @@ by developers without Docker).
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -130,7 +131,7 @@ def test_settings(pg_url: str, redis_url: str) -> Settings:
         app_env="test",
         log_level="WARNING",
         database_url=pg_url,
-        sample_database_url=os.environ["SAMPLE_DATABASE_URL"],
+        sample_database_url=pg_url,
         redis_url=redis_url,
         internal_service_token="test-internal-token",
         llm_provider="fake",
@@ -143,9 +144,36 @@ def test_settings(pg_url: str, redis_url: str) -> Settings:
     )
 
 
+class RecordingEnqueuer:
+    def __init__(self) -> None:
+        self.jobs: list[tuple[str, uuid.UUID]] = []
+        self.closed = False
+
+    async def enqueue(self, function: str, run_id: uuid.UUID) -> None:
+        self.jobs.append((function, run_id))
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 @pytest.fixture
-def app(test_settings: Settings, session_factory: SessionFactory, redis_client: Redis) -> Any:
-    return create_app(test_settings, session_factory=session_factory, redis_client=redis_client)
+def enqueuer() -> RecordingEnqueuer:
+    return RecordingEnqueuer()
+
+
+@pytest.fixture
+def app(
+    test_settings: Settings,
+    session_factory: SessionFactory,
+    redis_client: Redis,
+    enqueuer: RecordingEnqueuer,
+) -> Any:
+    return create_app(
+        test_settings,
+        session_factory=session_factory,
+        redis_client=redis_client,
+        enqueuer=enqueuer,
+    )
 
 
 @pytest_asyncio.fixture

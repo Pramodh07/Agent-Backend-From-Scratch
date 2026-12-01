@@ -13,7 +13,7 @@ from redis.asyncio import Redis
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.deps import get_request_id
-from app.api.routes import health
+from app.api.routes import conversations, health, runs
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.logging import bind_log_context, clear_log_context, configure_logging, get_logger
@@ -22,6 +22,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.core.redaction import configure_redaction
 from app.core.tracing import init_tracing
 from app.db.session import SessionFactory, create_engine, create_session_factory
+from app.services.queue import ArqEnqueuer, Enqueuer
 
 _log = get_logger("app")
 
@@ -31,6 +32,7 @@ def create_app(
     *,
     session_factory: SessionFactory | None = None,
     redis_client: Redis | None = None,
+    enqueuer: Enqueuer | None = None,
 ) -> FastAPI:
     resolved = settings or get_settings()
 
@@ -46,17 +48,22 @@ def create_app(
         engine = create_engine(resolved.database_url)
         factory = session_factory or create_session_factory(engine)
         client = redis_client or Redis.from_url(resolved.redis_url, decode_responses=True)
+        jobs = enqueuer or ArqEnqueuer(resolved.redis_url)
         app.state.settings = resolved
         app.state.engine = engine
         app.state.session_factory = factory
         app.state.redis = client
-        app.state.owns_engine = True
+        app.state.enqueuer = jobs
+        app.state.owns_engine = session_factory is None
         app.state.owns_redis = redis_client is None
+        app.state.owns_enqueuer = enqueuer is None
         bind_log_context(service=resolved.service_name, env=resolved.app_env)
         _log.info("app.started", env=resolved.app_env, llm_provider=resolved.llm_provider)
         try:
             yield
         finally:
+            if app.state.owns_enqueuer:
+                await jobs.close()
             if app.state.owns_redis:
                 await client.aclose()
             await engine.dispose()
@@ -142,6 +149,8 @@ def create_app(
         )
 
     app.include_router(health.router)
+    app.include_router(conversations.router)
+    app.include_router(runs.router)
 
     @app.get("/", include_in_schema=False)
     async def _root() -> dict[str, Any]:
