@@ -57,6 +57,18 @@ class ToolCallRepository:
         return list(result.scalars().all())
 
     @staticmethod
+    async def list_pending_for_run(session: AsyncSession, *, run_id: uuid.UUID) -> list[ToolCall]:
+        result = await session.execute(
+            select(ToolCall)
+            .where(
+                ToolCall.run_id == run_id,
+                ToolCall.status.in_(["pending", "awaiting_approval", "approved", "rejected"]),
+            )
+            .order_by(ToolCall.step_index.asc(), ToolCall.id.asc())
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
     async def list_for_step(
         session: AsyncSession, *, run_id: uuid.UUID, step_index: int
     ) -> list[ToolCall]:

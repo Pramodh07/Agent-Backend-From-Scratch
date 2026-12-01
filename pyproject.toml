@@ -92,7 +92,7 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["app"]
 branch = true
-omit = ["app/demo.py", "app/workers/arq_worker.py"]
+omit = ["app/demo.py"]
 
 [tool.coverage.report]
 show_missing = true

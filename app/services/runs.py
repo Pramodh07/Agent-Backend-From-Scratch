@@ -50,6 +50,9 @@ class RunService:
             )
         token_budget = body.token_budget or settings.token_budget_default
         model = body.model or settings.llm_model
+        # Read the primary key once: a rollback below expires ORM attributes, and
+        # accessing them again would trigger implicit IO outside the async greenlet.
+        api_key_id = api_key.id
         request_hash = canonical_request_hash(
             conversation_id=conversation_id,
             input_text=input_text,
@@ -60,7 +63,7 @@ class RunService:
 
         if idempotency_key:
             existing = await RunRepository.get_by_idempotency(
-                session, api_key_id=api_key.id, idempotency_key=idempotency_key
+                session, api_key_id=api_key_id, idempotency_key=idempotency_key
             )
             if existing is not None:
                 if existing.request_hash != request_hash:
@@ -73,33 +76,33 @@ class RunService:
         await ConversationService.ensure_owned(
             session, api_key=api_key, conversation_id=conversation_id
         )
-        run = await RunRepository.create(
-            session,
-            conversation_id=conversation_id,
-            api_key_id=api_key.id,
-            input_text=input_text,
-            model=model,
-            max_steps=max_steps,
-            token_budget=token_budget,
-            idempotency_key=idempotency_key,
-            request_hash=request_hash if idempotency_key else None,
-        )
-        event = await EventService.append(
-            session,
-            run_id=run.id,
-            event_type=EventType.RUN_QUEUED,
-            payload={"status": RunStatus.QUEUED.value},
-        )
-        await ConversationRepository.add_message(
-            session, conversation_id=conversation_id, role="user", content=input_text
-        )
         try:
+            run = await RunRepository.create(
+                session,
+                conversation_id=conversation_id,
+                api_key_id=api_key_id,
+                input_text=input_text,
+                model=model,
+                max_steps=max_steps,
+                token_budget=token_budget,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash if idempotency_key else None,
+            )
+            event = await EventService.append(
+                session,
+                run_id=run.id,
+                event_type=EventType.RUN_QUEUED,
+                payload={"status": RunStatus.QUEUED.value},
+            )
+            await ConversationRepository.add_message(
+                session, conversation_id=conversation_id, role="user", content=input_text
+            )
             await session.commit()
         except IntegrityError:
             await session.rollback()
             if idempotency_key:
                 existing = await RunRepository.get_by_idempotency(
-                    session, api_key_id=api_key.id, idempotency_key=idempotency_key
+                    session, api_key_id=api_key_id, idempotency_key=idempotency_key
                 )
                 if existing is not None and existing.request_hash == request_hash:
                     return existing

@@ -58,5 +58,9 @@ def bind_log_context(**kwargs: Any) -> None:
     structlog.contextvars.bind_contextvars(**kwargs)
 
 
+def unbind_log_context(*keys: str) -> None:
+    structlog.contextvars.unbind_contextvars(*keys)
+
+
 def clear_log_context() -> None:
     structlog.contextvars.clear_contextvars()

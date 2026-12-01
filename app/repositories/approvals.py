@@ -89,6 +89,15 @@ class ApprovalRepository:
         return list(result.scalars().all())
 
     @staticmethod
+    async def list_for_run(session: AsyncSession, *, run_id: uuid.UUID) -> list[Approval]:
+        result = await session.execute(
+            select(Approval)
+            .where(Approval.run_id == run_id)
+            .order_by(Approval.requested_at.asc(), Approval.id.asc())
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
     async def decide(
         session: AsyncSession,
         approval: Approval,

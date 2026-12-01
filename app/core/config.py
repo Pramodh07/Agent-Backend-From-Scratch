@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     llm_model: str = "fake-model"
     llm_timeout_s: float = 60.0
     llm_max_retries: int = 3
+    llm_max_output_tokens: int = Field(default=1024, ge=16, le=8192)
     fake_llm_script: str | None = None
     anthropic_api_key: SecretStr | None = None
     anthropic_base_url: str = "https://api.anthropic.com"

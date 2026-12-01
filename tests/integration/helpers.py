@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
+
+from app.agent.llm.base import LLMClient
+from app.agent.loop import AgentExecutor
+from app.agent.tools.registry import ToolRegistry
+from app.core.config import Settings
 from app.core.security import display_prefix, generate_api_key, hash_api_key
 from app.repositories.api_keys import ApiKeyRepository
 
@@ -24,3 +31,24 @@ async def create_tenant_key(
 
 def auth_header(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
+
+
+def make_executor(
+    *,
+    settings: Settings,
+    engine,
+    session_factory,
+    redis,
+    llm: LLMClient,
+    tools: ToolRegistry | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> AgentExecutor:
+    return AgentExecutor(
+        settings=settings,
+        engine=engine,
+        session_factory=session_factory,
+        redis=redis,
+        llm=llm,
+        tools=tools or ToolRegistry(),
+        clock=clock,
+    )
