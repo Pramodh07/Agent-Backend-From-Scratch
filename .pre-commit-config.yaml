@@ -1,0 +1,48 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.20.2
+    hooks:
+      - id: mypy
+        name: mypy --strict app
+        entry: mypy --strict app
+        pass_filenames: false
+        additional_dependencies:
+          - fastapi==0.165.0
+          - pydantic==2.14.4
+          - pydantic-settings==2.16.3
+          - sqlalchemy[asyncio]==2.1.9
+          - asyncpg==0.32.0
+          - alembic==1.20.1
+          - redis==5.3.1
+          - arq==0.28.0
+          - structlog==25.5.0
+          - prometheus-client==0.26.0
+          - opentelemetry-api==1.45.2
+          - opentelemetry-sdk==1.45.2
+          - opentelemetry-exporter-otlp-proto-http==1.45.2
+          - sqlglot==26.33.0
+          - httpx==0.29.0
+
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ["--baseline", ".secrets.baseline"]
+        exclude: ^(\.env\.example|uv\.lock)$
