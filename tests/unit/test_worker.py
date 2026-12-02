@@ -66,11 +66,19 @@ async def test_startup_builds_dependencies_and_shutdown_cleans_up(monkeypatch) -
     assert ctx["engine"] is engine
     assert ctx["redis"] is redis
     assert ctx["settings"] is arq_worker._settings
-    assert ctx["tools"].names() == []
+    assert ctx["tools"].names() == [
+        "create_ticket",
+        "fetch_url",
+        "sql_query",
+        "web_search",
+    ]
+    assert ctx["tool_runtime"].registry is ctx["tools"]
 
+    runtime = ctx["tool_runtime"]
     await arq_worker.shutdown(ctx)
     assert engine.disposed
     assert redis.closed
+    assert runtime._closers == []
     assert ctx == {}
 
 

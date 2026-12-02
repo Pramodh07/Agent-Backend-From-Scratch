@@ -19,14 +19,16 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${ANALYTICS_DB_PASSWORD:?ANALYTICS_DB_PASSWORD is required}
+      POSTGRES_PASSWORD: ${ANALYTICS_SUPERUSER_PASSWORD:?ANALYTICS_SUPERUSER_PASSWORD is required}
       POSTGRES_DB: ${ANALYTICS_DB_NAME:-analytics}
       ANALYTICS_DB_USER: ${ANALYTICS_DB_USER:-analytics_ro}
-      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?ANALYTICS_DB_PASSWORD is required}
     ports:
       - "5433:5432"
     volumes:
       - analytics_db:/var/lib/postgresql/data
+      - ./sample_db:/sample_db:ro
+      - ./sample_db/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d ${ANALYTICS_DB_NAME:-analytics}"]
       interval: 3s
@@ -42,6 +44,32 @@ services:
       - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  mock-api:
+    build: .
+    command:
+      - "uvicorn"
+      - "mock_internal_api.main:app"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8100"
+      - "--no-access-log"
+    environment:
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+    ports:
+      - "${MOCK_API_PORT:-8100}:8100"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=2)",
+        ]
       interval: 3s
       timeout: 3s
       retries: 20

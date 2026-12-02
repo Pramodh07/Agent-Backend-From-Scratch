@@ -15,7 +15,7 @@ from redis.asyncio import Redis
 
 from app.agent.llm.factory import build_llm
 from app.agent.loop import AgentExecutor
-from app.agent.tools.registry import ToolRegistry
+from app.agent.tools.factory import ToolRuntime, build_tools
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.metrics import configure_metrics
@@ -44,8 +44,8 @@ async def startup(ctx: dict[str, Any]) -> None:
             *_settings.extra_redaction_secrets,
         ],
     )
-    tools = ToolRegistry()
-    configure_metrics(models=_settings.model_prices.keys(), tools=tools.names())
+    tool_runtime = build_tools(_settings)
+    configure_metrics(models=_settings.model_prices.keys(), tools=tool_runtime.registry.names())
     engine = create_engine(_settings.database_url)
     redis = Redis.from_url(_settings.redis_url, decode_responses=True)
     executor = AgentExecutor(
@@ -54,13 +54,14 @@ async def startup(ctx: dict[str, Any]) -> None:
         session_factory=create_session_factory(engine),
         redis=redis,
         llm=build_llm(_settings),
-        tools=tools,
+        tools=tool_runtime.registry,
     )
     ctx.update(
         settings=_settings,
         engine=engine,
         redis=redis,
-        tools=tools,
+        tools=tool_runtime.registry,
+        tool_runtime=tool_runtime,
         executor=executor,
     )
 
@@ -68,6 +69,9 @@ async def startup(ctx: dict[str, Any]) -> None:
 async def shutdown(ctx: dict[str, Any]) -> None:
     redis: Redis | None = ctx.get("redis")
     engine = ctx.get("engine")
+    runtime: ToolRuntime | None = ctx.get("tool_runtime")
+    if runtime is not None:
+        await runtime.aclose()
     if redis is not None:
         await redis.aclose()
     if engine is not None:

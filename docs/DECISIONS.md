@@ -113,3 +113,73 @@ the default developer experience and proves the compose images work.
 
 **Reason:** it lets clients verify credentials and gives auth tests a protected route
 without inventing a fake resource.
+
+## D12 — SQL safety is an AST policy plus a read-only role
+
+**Decision:** `sql_query` parses with `sqlglot` and accepts exactly one read-only
+statement (`SELECT`/`UNION`/`INTERSECT`/`EXCEPT`). Writes, DDL, transaction control,
+`SELECT ... INTO`, locking clauses, schema-qualified/cross-database tables, and configured
+server functions are rejected. A `LIMIT` is injected or lowered to `sql_max_rows`, and the
+query runs in a `READ ONLY` transaction with `statement_timeout`. The analytics database
+also grants the tool's role `SELECT` only.
+
+**Alternatives:** string matching (`startswith("select")`), a separate SQL parser service,
+or relying only on database permissions.
+
+**Reason:** string checks are bypassable with CTEs and comments; database permissions alone
+still allow expensive scans and dangerous functions. AST validation and the read-only role
+are independent layers, and both are cheap.
+
+## D13 — SSRF defence validates every DNS answer and every redirect hop
+
+**Decision:** `fetch_url` accepts only `http`/`https` on ports 80/443 without embedded
+credentials. The hostname is blocked when it is a literal or resolvable address that is
+not globally routable, including loopback, private, link-local, multicast, reserved,
+IPv6-mapped IPv4 and cloud metadata names. Redirects are followed manually and each hop is
+re-validated. Bodies are streamed with a byte cap and a content-type allowlist.
+
+**Alternatives:** a static denylist of hostnames, or trusting the HTTP client's proxy.
+
+**Reason:** DNS can return several addresses and change between checks; validating every
+answer and every hop closes the common bypasses. The remaining DNS-rebinding window
+between validation and connection is accepted and recorded here rather than silently
+ignored.
+
+## D14 — Tool catalogue is static metadata; execution resources are built once
+
+**Decision:** `app/agent/tools/catalog.py` exposes name/description/risk/schema without
+opening connections, so `/v1/tools` and metrics do not touch the analytics database or the
+ticketing service. `build_tools` constructs the registry, one shared `httpx.AsyncClient`
+and the analytics engine in the worker startup, and `shutdown` closes them.
+
+**Alternatives:** instantiate each tool per request, or expose only registry internals.
+
+**Reason:** discovery must be cheap and safe; pooling HTTP connections and the analytics
+engine avoids per-call TLS/connection setup while keeping lifecycle ownership explicit.
+
+## D15 — The mock ticketing service is a separate, in-memory app
+
+**Decision:** `mock_internal_api/` is a FastAPI app outside `app/`, authenticated with
+`INTERNAL_SERVICE_TOKEN`, using an in-memory store and an `Idempotency-Key` map. The
+`create_ticket` tool sends `run_id:tool_call_id` as that key and is marked `risk="write"`
+so the executor pauses for human approval.
+
+**Alternatives:** write tickets into the main application database, or make the tool a
+no-op in demos.
+
+**Reason:** the write path should be real enough to exercise approval, retries and
+idempotency without coupling the agent schema to a mock domain. In-memory state is an
+explicit limitation, not a hidden production claim.
+
+## D16 — Sample analytics data is seeded and reset with the container
+
+**Decision:** `sample_db/` contains the schema, deterministic seed data and a `SELECT`-only
+role created by the analytics container's init hook. Integration tests load the same SQL
+into the test database, preferring `TEST_SAMPLE_DATABASE_URL` and falling back to the main
+test database.
+
+**Alternatives:** migrations in the application database, or Python fixtures that create
+tables ad hoc.
+
+**Reason:** the SQL tool needs a realistic schema with FKs and constraints, and reusing the
+container's DDL keeps demo and test behaviour identical.

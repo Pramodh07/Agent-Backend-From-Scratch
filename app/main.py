@@ -12,8 +12,9 @@ from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent.tools.catalog import static_tool_metadata
 from app.api.deps import get_request_id
-from app.api.routes import conversations, health, runs
+from app.api.routes import conversations, health, runs, tools
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.logging import bind_log_context, clear_log_context, configure_logging, get_logger
@@ -44,7 +45,10 @@ def create_app(
             extra_secrets=[resolved.internal_service_token.get_secret_value()],
         )
         init_tracing(resolved)
-        configure_metrics(models=resolved.model_prices.keys(), tools=[])
+        configure_metrics(
+            models=resolved.model_prices.keys(),
+            tools=[item.name for item in static_tool_metadata()],
+        )
         engine = create_engine(resolved.database_url)
         factory = session_factory or create_session_factory(engine)
         client = redis_client or Redis.from_url(resolved.redis_url, decode_responses=True)
@@ -151,6 +155,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(conversations.router)
     app.include_router(runs.router)
+    app.include_router(tools.router)
 
     @app.get("/", include_in_schema=False)
     async def _root() -> dict[str, Any]:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 from typing import Any
 
 
@@ -55,6 +56,9 @@ def _normalise(url: str) -> str:
     return url
 
 
+_SAMPLE_DB_DIR = Path(__file__).resolve().parents[1] / "sample_db"
+
+
 @pytest.fixture(scope="session")
 def pg_url() -> Iterator[str]:
     explicit = os.getenv("TEST_DATABASE_URL")
@@ -93,6 +97,50 @@ def redis_url() -> Iterator[str]:
         yield f"redis://{host}:{port}/0"
     finally:  # pragma: no cover - environment dependent
         container.stop()
+
+
+@pytest_asyncio.fixture(scope="session")
+async def sample_engine(pg_url: str) -> AsyncIterator[tuple[Any, str]]:
+    """Load the analytics sample schema and yield its engine and URL.
+
+    Prefers ``TEST_SAMPLE_DATABASE_URL`` and falls back to the main test
+    database so a developer without a second Postgres still runs the suite.
+    """
+
+    explicit = os.getenv("TEST_SAMPLE_DATABASE_URL")
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(_normalise(explicit))
+    if pg_url not in candidates:
+        candidates.append(pg_url)
+
+    last_error: Exception | None = None
+    for url in candidates:
+        eng = create_engine(url, pool_size=5, max_overflow=5)
+        try:
+            await _init_sample_database(eng)
+        except Exception as exc:  # pragma: no cover - environment dependent
+            last_error = exc
+            await eng.dispose()
+            continue
+        try:
+            yield eng, url
+        finally:
+            await eng.dispose()
+        return
+    pytest.skip(f"sample database unavailable: {last_error}")
+
+
+async def _init_sample_database(engine: Any) -> None:
+    async with engine.begin() as conn:
+        for filename in ("01_schema.sql", "02_seed.sql"):
+            script = (_SAMPLE_DB_DIR / filename).read_text(encoding="utf-8")
+            without_comments = "\n".join(
+                line for line in script.splitlines() if not line.strip().startswith("--")
+            )
+            for statement in without_comments.split(";"):
+                if statement.strip():
+                    await conn.execute(text(statement))
 
 
 @pytest_asyncio.fixture(scope="session")
