@@ -268,3 +268,25 @@ detection is audit evidence for operators and tests. Flagging user input is usef
 though a user is allowed to discuss prompts, so it is recorded rather than blocked. Tool
 content stays raw in the durable event log and is wrapped at context-assembly time, which
 keeps replay deterministic and avoids double escaping.
+
+## D21 — Tracing follows the execution hierarchy; metrics labels are allowlisted
+
+**Decision:** every executor run opens an `agent.run` span, each provider call an
+`agent.llm` child span (model, provider, tokens, cost, stop reason) and each tool call an
+`agent.tool` child span (tool, risk, success, duration). Terminal transitions add
+`run_status` and `run_duration_s` to the run span. Prometheus model/tool labels are
+normalised against the configured allowlists, so an unknown value becomes `other` instead
+of creating unbounded cardinality. Logs use structlog contextvars for `request_id` and
+`run_id`, and request middleware clears the context in `finally`.
+
+**Alternatives:** span every database query; use raw model/tool names as metric labels;
+log with ad-hoc string interpolation.
+
+**Reason:** the run → step → provider/tool hierarchy is the unit operators debug, while
+database spans would mostly add noise and cost. Bounded metric labels keep scrape size and
+memory stable under hostile input. Clearing context on every request prevents identifiers
+from one request leaking into the next worker task.
+
+**Verification:** integration tests use an in-memory span exporter to assert parent/child
+relationships and attributes, compare Prometheus counters before/after a real executor run,
+and assert structured logs contain bound request/run identifiers and redacted secrets.

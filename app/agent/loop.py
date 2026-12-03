@@ -22,6 +22,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -53,6 +55,7 @@ from app.core.metrics import (
     observe_tool,
 )
 from app.core.redaction import redact_text
+from app.core.tracing import get_tracer, set_span_attributes
 from app.db.models.approval import Approval
 from app.db.models.conversation import Conversation
 from app.db.models.run import Run
@@ -104,11 +107,18 @@ class AgentExecutor:
     async def execute(self, run_id: uuid.UUID) -> None:
         bind_log_context(run_id=str(run_id))
         try:
-            async with advisory_lock(self._engine, lock_key(run_id)) as acquired:
-                if not acquired:
-                    _log.info("run.already_locked", run_id=str(run_id))
-                    return
-                await self._execute_locked(run_id)
+            with get_tracer().start_as_current_span("agent.run") as span:
+                set_span_attributes(span, run_id=str(run_id))
+                try:
+                    async with advisory_lock(self._engine, lock_key(run_id)) as acquired:
+                        if not acquired:
+                            _log.info("run.already_locked", run_id=str(run_id))
+                            return
+                        await self._execute_locked(run_id)
+                except Exception as exc:
+                    span.record_exception(exc)
+                    span.set_status(Status(StatusCode.ERROR))
+                    raise
         finally:
             unbind_log_context("run_id")
 
@@ -256,16 +266,34 @@ class AgentExecutor:
             tools=self._tools.specs(),
             max_output_tokens=self._settings.llm_max_output_tokens,
         )
-        try:
-            response = await complete_with_retries(
-                self._llm,
-                request,
-                max_attempts=self._settings.llm_max_retries,
-                timeout_s=self._settings.llm_timeout_s,
+        with get_tracer().start_as_current_span("agent.llm") as span:
+            set_span_attributes(
+                span, model=run.model, step=step_index, provider=self._settings.llm_provider
             )
-        except LLMError as exc:
-            observe_llm_failure(run.model)
-            raise RunFailure("llm_error", f"The language model call failed: {exc}") from exc
+            try:
+                response = await complete_with_retries(
+                    self._llm,
+                    request,
+                    max_attempts=self._settings.llm_max_retries,
+                    timeout_s=self._settings.llm_timeout_s,
+                )
+            except LLMError as exc:
+                span.record_exception(exc)
+                span.set_status(Status(StatusCode.ERROR))
+                observe_llm_failure(run.model)
+                raise RunFailure("llm_error", f"The language model call failed: {exc}") from exc
+
+            price = self._settings.model_prices.get(
+                response.model or run.model, self._settings.llm_price
+            )
+            cost = compute_cost(response.usage.input_tokens, response.usage.output_tokens, price)
+            set_span_attributes(
+                span,
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                cost_usd=float(cost),
+                stop_reason=response.stop_reason or "",
+            )
 
         prior_events = await RunEventRepository.list_all(session, run_id=run.id)
         final: FinalAnswer | None = None
@@ -275,11 +303,6 @@ class AgentExecutor:
                 final = parse_final_answer(response.content)
             except FinalAnswerError as exc:
                 validation_error = str(exc)
-
-        price = self._settings.model_prices.get(
-            response.model or run.model, self._settings.llm_price
-        )
-        cost = compute_cost(response.usage.input_tokens, response.usage.output_tokens, price)
         response_event = await EventService.append(
             session,
             run_id=run.id,
@@ -639,9 +662,14 @@ class AgentExecutor:
             step_index=tool_call.step_index,
             llm_call_id=call_ids[0] if call_ids else str(tool_call.id),
         )
-        started = time.perf_counter()
-        result = await self._run_tool(tool, dict(tool_call.arguments), context)
-        duration_s = time.perf_counter() - started
+        with get_tracer().start_as_current_span("agent.tool") as span:
+            set_span_attributes(
+                span, tool=tool_call.tool_name, step=tool_call.step_index, risk=tool.risk
+            )
+            started = time.perf_counter()
+            result = await self._run_tool(tool, dict(tool_call.arguments), context)
+            duration_s = time.perf_counter() - started
+            set_span_attributes(span, ok=result.ok, duration_ms=int(duration_s * 1000))
         duration_ms = int(duration_s * 1000)
         finished_at = self._now()
 
@@ -837,6 +865,9 @@ class AgentExecutor:
         if run.started_at is not None and run.finished_at is not None:
             duration_s = (run.finished_at - run.started_at).total_seconds()
         observe_run(status.value, duration_s)
+        span = trace.get_current_span()
+        if span.is_recording():
+            set_span_attributes(span, run_status=status.value, run_duration_s=duration_s)
 
     # -- helpers -----------------------------------------------------------
 
