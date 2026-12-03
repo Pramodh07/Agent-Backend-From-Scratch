@@ -55,7 +55,7 @@ class Settings(BaseSettings):
 
     # --- limits ------------------------------------------------------------
     max_input_chars: int = 8000
-    rate_limit_per_minute: int = 60
+    rate_limit_per_minute: int = Field(default=60, ge=0)
     max_steps_default: int = 10
     max_steps_hard_cap: int = 25
     token_budget_default: int = 50_000

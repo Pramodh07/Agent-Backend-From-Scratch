@@ -167,7 +167,8 @@ async def test_multi_step_tool_run(
     assert replayed[-2].role == "assistant"
     assert replayed[-2].tool_calls[0].name == "echo"
     assert replayed[-1].role == "tool"
-    assert replayed[-1].content == "hi"
+    assert replayed[-1].content.startswith('<tool_output untrusted="true" tool="echo"')
+    assert "\nhi\n" in replayed[-1].content
 
 
 async def test_second_execution_is_idempotent(

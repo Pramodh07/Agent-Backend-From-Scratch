@@ -13,6 +13,7 @@ from typing import Any, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.events import EventType
+from app.agent.guardrails.tool_output import wrap_tool_output
 from app.agent.llm.base import ChatMessage, LLMClient, LLMRequest, Role, ToolCall
 from app.agent.llm.retry import complete_with_retries
 from app.agent.prompts import SYSTEM_PROMPT, summarize_request_text, validation_retry_message
@@ -110,7 +111,11 @@ def replay_run_events(events: list[RunEvent]) -> list[ChatMessage]:
             messages.append(
                 ChatMessage(
                     role="tool",
-                    content=str(payload.get("content") or ""),
+                    content=wrap_tool_output(
+                        str(payload.get("content") or ""),
+                        tool=str(payload.get("tool") or "unknown"),
+                        call_id=str(call_id),
+                    ),
                     tool_call_id=str(call_id),
                 )
             )

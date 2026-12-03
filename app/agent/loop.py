@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.agent.context import assemble_context, summarize_conversation
 from app.agent.events import EventType
 from app.agent.guardrails.output import FinalAnswer, FinalAnswerError, parse_final_answer
+from app.agent.guardrails.tool_output import scan_for_injection
 from app.agent.limits import advisory_lock, budget_exhausted, compute_cost, lock_key
 from app.agent.llm.base import LLMClient, LLMError, LLMRequest
 from app.agent.llm.retry import complete_with_retries
@@ -44,7 +45,13 @@ from app.agent.tools.registry import ToolRegistry
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.logging import bind_log_context, get_logger, unbind_log_context
-from app.core.metrics import observe_llm_failure, observe_llm_success, observe_run, observe_tool
+from app.core.metrics import (
+    GUARDRAIL_TRIGGERS_TOTAL,
+    observe_llm_failure,
+    observe_llm_success,
+    observe_run,
+    observe_tool,
+)
 from app.core.redaction import redact_text
 from app.db.models.approval import Approval
 from app.db.models.conversation import Conversation
@@ -642,6 +649,24 @@ class AgentExecutor:
         tool_call.duration_ms = duration_ms
         content = self._truncate_output(result.content)
         tool_call.result = self._json_safe({"content": content, "data": result.data})
+        events: list[RunEvent] = []
+        scan = scan_for_injection(content)
+        if scan.suspicious:
+            GUARDRAIL_TRIGGERS_TOTAL.labels(type="tool_output_injection").inc()
+            events.append(
+                await EventService.append(
+                    session,
+                    run_id=run.id,
+                    event_type=EventType.GUARDRAIL_TRIGGERED,
+                    payload={
+                        "type": "tool_output_injection",
+                        "tool": tool_call.tool_name,
+                        "tool_call_id": str(tool_call.id),
+                        "step": tool_call.step_index,
+                        "signals": list(scan.signals),
+                    },
+                )
+            )
         if result.ok:
             tool_call.status = ToolCallStatus.SUCCEEDED.value
             tool_call.error = None
@@ -653,7 +678,6 @@ class AgentExecutor:
             event_type = EventType.TOOL_FAILED
             status_label = "failed"
 
-        events: list[RunEvent] = []
         for call_id in call_ids:
             events.append(
                 await EventService.append(

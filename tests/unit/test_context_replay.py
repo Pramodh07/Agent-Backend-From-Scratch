@@ -89,7 +89,9 @@ def test_replay_rebuilds_tool_history_and_validation_feedback() -> None:
     assert messages[0].tool_calls[0].id == "call_1"
     assert messages[0].tool_calls[0].arguments == {"text": "hi"}
     assert messages[1].tool_call_id == "call_1"
-    assert messages[1].content == "hi"
+    assert messages[1].content == (
+        '<tool_output untrusted="true" tool="echo" call_id="call_1">\nhi\n</tool_output>'
+    )
     assert messages[2].content == "not json"
     assert messages[3].content == validation_retry_message("confidence: Field required")
 

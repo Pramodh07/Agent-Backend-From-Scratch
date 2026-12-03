@@ -11,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.events import EventType
 from app.agent.guardrails.input import sanitize_input
+from app.agent.guardrails.tool_output import scan_for_injection
 from app.agent.state import RunStatus, assert_transition, is_terminal
 from app.core.config import Settings
 from app.core.errors import BadRequest, Conflict, NotFound
+from app.core.metrics import GUARDRAIL_TRIGGERS_TOTAL
 from app.db.models.api_key import ApiKey
 from app.db.models.run import Run
 from app.db.models.run_event import RunEvent
@@ -94,6 +96,21 @@ class RunService:
                 event_type=EventType.RUN_QUEUED,
                 payload={"status": RunStatus.QUEUED.value},
             )
+            events: list[RunEvent] = [event]
+            scan = scan_for_injection(input_text)
+            if scan.suspicious:
+                GUARDRAIL_TRIGGERS_TOTAL.labels(type="user_input_injection").inc()
+                events.append(
+                    await EventService.append(
+                        session,
+                        run_id=run.id,
+                        event_type=EventType.GUARDRAIL_TRIGGERED,
+                        payload={
+                            "type": "user_input_injection",
+                            "signals": list(scan.signals),
+                        },
+                    )
+                )
             await ConversationRepository.add_message(
                 session, conversation_id=conversation_id, role="user", content=input_text
             )
@@ -112,7 +129,7 @@ class RunService:
                 ) from None
             raise
         await session.refresh(run)
-        await EventService.publish(redis, run.id, [event])
+        await EventService.publish(redis, run.id, events)
         await enqueuer.enqueue("execute_run", run.id)
         return run
 

@@ -230,3 +230,41 @@ resume exactly.
 disable proxy buffering (`X-Accel-Buffering: no` is sent), and leave
 `SSE_ALLOW_QUERY_AUTH` off unless a browser `EventSource` client cannot send headers. The
 `agent_sse_connections_active` gauge tracks open streams.
+
+## D19 — Rate limiting is an atomic Redis sliding window per API key
+
+**Decision:** every authenticated request calls `RateLimiter.check` after the API key is
+validated. One sorted set per API key stores accepted request timestamps; a Lua script
+removes expired members, counts the window and appends the current request atomically.
+Requests over `RATE_LIMIT_PER_MINUTE` receive 429 `rate_limited` with `Retry-After`. A
+limit of 0 disables the check.
+
+**Alternatives:** fixed-window counters (bursty at boundaries), in-process counters (wrong
+with multiple replicas), or limiter middleware before authentication (no tenant key).
+
+**Reason:** the sliding window is accurate without a second Redis round trip and cannot be
+raced by concurrent requests. Placing it after authentication keeps per-tenant fairness and
+prevents unauthenticated traffic from filling key space.
+
+**Failure mode:** if Redis raises, the limiter logs `rate_limit.redis_unavailable` and
+fails open. The API key remains the security boundary; the limiter protects shared capacity
+and must not turn a Redis outage into a total API outage.
+
+## D20 — Tool output is escaped, delimited and scanned
+
+**Decision:** `wrap_tool_output` escapes `&`, `<` and `>` in tool content and in tool/call
+attributes, then emits exactly one `<tool_output untrusted="true" ...>` block when replaying
+`tool.succeeded` / `tool.failed` events into model context. A regex detector records
+`guardrail.triggered` (`tool_output_injection` or `user_input_injection`) with stable signal
+names and increments `agent_guardrail_triggers_total`; it does not silently rewrite the
+model's evidence. Input sanitisation remains the hard control for size and control
+characters.
+
+**Alternatives:** trust the system prompt alone, strip suspicious sentences, or refuse any
+conversation that mentions instructions.
+
+**Reason:** escaping the delimiter is the property that actually prevents markup breakout;
+detection is audit evidence for operators and tests. Flagging user input is useful even
+though a user is allowed to discuss prompts, so it is recorded rather than blocked. Tool
+content stays raw in the durable event log and is wrapped at context-assembly time, which
+keeps replay deterministic and avoids double escaping.
