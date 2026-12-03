@@ -206,3 +206,27 @@ reviewer acts.
 **Concurrency:** the executor still holds the per-run PostgreSQL advisory lock. Duplicate
 `resume_run` jobs after a decision are therefore harmless: the second worker becomes a
 no-op or observes the durable terminal state.
+
+## D18 — SSE subscribes before replay and falls back to the database
+
+**Decision:** `GET /v1/runs/{id}/stream` returns `text/event-stream`. It authenticates and
+checks ownership like every other run endpoint, subscribes to the run's Redis channel, and
+then replays `run_events` after `Last-Event-ID` (or from 1). Frames carry `id: <seq>`;
+duplicates are suppressed by sequence. A live message whose sequence is ahead of the
+delivered sequence triggers a database backfill, and every keepalive timeout also polls the
+database. The response closes after a terminal event, on replay of an already-terminal run,
+or when the client disconnects.
+
+**Alternatives:** stream straight from Redis; replay first and then subscribe; treat Redis
+as the source of truth.
+
+**Reason:** subscribing first closes the gap where an event commits between replay and
+subscription. The database remains authoritative, so a lost publication or a Redis outage
+degrades to keepalive-paced polling instead of a stalled or incorrect stream. Frames use
+the durable per-run sequence rather than an SSE-only counter, so browser reconnects can
+resume exactly.
+
+**Operational notes:** set `SSE_KEEPALIVE_SECONDS` below proxy idle timeouts (default 15 s),
+disable proxy buffering (`X-Accel-Buffering: no` is sent), and leave
+`SSE_ALLOW_QUERY_AUTH` off unless a browser `EventSource` client cannot send headers. The
+`agent_sse_connections_active` gauge tracks open streams.
