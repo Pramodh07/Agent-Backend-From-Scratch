@@ -183,3 +183,26 @@ tables ad hoc.
 
 **Reason:** the SQL tool needs a realistic schema with FKs and constraints, and reusing the
 container's DDL keeps demo and test behaviour identical.
+
+## D17 — Approvals are a first-class resource; decisions lock the run first
+
+**Decision:** expose `GET /v1/approvals` (pending by default), `GET /v1/approvals/{id}` and
+`POST /v1/approvals/{id}/decision`. A decision locks the owning run before the approval row
+(`waiting_approval -> queued`), writes exactly one `approval.decided` event, marks the tool
+call `approved`/`rejected`, and enqueues `resume_run`. Repeating the same decision returns
+200 without a second event; a conflicting decision returns `approval_already_decided`.
+Expired approvals return `approval_expired`. The `expire_approvals` ARQ cron marks overdue
+rows expired and fails the run with `approval_expired` when no live approval remains.
+
+**Alternatives:** expose decisions under the run only; let the model retry the tool after a
+rejection; expire approvals lazily on read.
+
+**Reason:** reviewers need a tenant-scoped queue, and an explicit decision endpoint is the
+only way to safely resume a paused run. Locking the run first matches cancellation's lock
+order, so concurrent cancel/decide requests cannot deadlock. Idempotent decisions make
+HTTP retries safe, while the cron guarantees a paused run cannot wait forever when no
+reviewer acts.
+
+**Concurrency:** the executor still holds the per-run PostgreSQL advisory lock. Duplicate
+`resume_run` jobs after a decision are therefore harmless: the second worker becomes a
+no-op or observes the durable terminal state.

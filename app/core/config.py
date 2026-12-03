@@ -84,8 +84,8 @@ class Settings(BaseSettings):
     model_prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)
 
     # --- approvals ---------------------------------------------------------
-    approval_ttl_hours: int = 24
-    approval_expiry_cron_minutes: int = 5
+    approval_ttl_hours: int = Field(default=24, ge=1)
+    approval_expiry_cron_minutes: int = Field(default=5, ge=1, le=60)
 
     # --- search / fetch ----------------------------------------------------
     web_search_provider: Literal["fake", "tavily"] = "fake"

@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, ClassVar
 
+from arq import cron
 from arq.connections import RedisSettings
 from redis.asyncio import Redis
 
@@ -21,6 +22,7 @@ from app.core.logging import configure_logging
 from app.core.metrics import configure_metrics
 from app.core.redaction import configure_redaction
 from app.db.session import create_engine, create_session_factory
+from app.workers.cron import expire_approvals
 
 _settings = get_settings()
 
@@ -47,11 +49,12 @@ async def startup(ctx: dict[str, Any]) -> None:
     tool_runtime = build_tools(_settings)
     configure_metrics(models=_settings.model_prices.keys(), tools=tool_runtime.registry.names())
     engine = create_engine(_settings.database_url)
+    session_factory = create_session_factory(engine)
     redis = Redis.from_url(_settings.redis_url, decode_responses=True)
     executor = AgentExecutor(
         settings=_settings,
         engine=engine,
-        session_factory=create_session_factory(engine),
+        session_factory=session_factory,
         redis=redis,
         llm=build_llm(_settings),
         tools=tool_runtime.registry,
@@ -59,6 +62,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx.update(
         settings=_settings,
         engine=engine,
+        session_factory=session_factory,
         redis=redis,
         tools=tool_runtime.registry,
         tool_runtime=tool_runtime,
@@ -79,8 +83,16 @@ async def shutdown(ctx: dict[str, Any]) -> None:
     ctx.clear()
 
 
+def _cron_minutes(step: int) -> set[int]:
+    bounded = max(1, min(step, 60))
+    return set(range(0, 60, bounded))
+
+
 class WorkerSettings:
     functions: ClassVar[list[Any]] = [execute_run, resume_run]
+    cron_jobs: ClassVar[list[Any]] = [
+        cron(expire_approvals, minute=_cron_minutes(_settings.approval_expiry_cron_minutes))
+    ]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(_settings.redis_url)

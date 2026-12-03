@@ -56,6 +56,17 @@ class ApprovalRepository:
             .join(Run, Run.id == Approval.run_id)
             .where(Approval.id == approval_id, Run.api_key_id == api_key_id)
             .with_for_update(of=Approval)
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_for_update(session: AsyncSession, *, approval_id: uuid.UUID) -> Approval | None:
+        result = await session.execute(
+            select(Approval)
+            .where(Approval.id == approval_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 
@@ -69,22 +80,34 @@ class ApprovalRepository:
         return result.scalar_one_or_none()
 
     @staticmethod
-    async def list_pending_owned(
-        session: AsyncSession, *, api_key_id: uuid.UUID, limit: int = 100
+    async def list_owned(
+        session: AsyncSession,
+        *,
+        api_key_id: uuid.UUID,
+        status: str | None = None,
+        limit: int = 100,
     ) -> list[Approval]:
-        result = await session.execute(
+        statement = (
             select(Approval)
             .join(Run, Run.id == Approval.run_id)
-            .where(Approval.status == "pending", Run.api_key_id == api_key_id)
+            .where(Run.api_key_id == api_key_id)
             .order_by(Approval.requested_at.asc(), Approval.id.asc())
             .limit(limit)
         )
+        if status is not None:
+            statement = statement.where(Approval.status == status)
+        result = await session.execute(statement)
         return list(result.scalars().all())
 
     @staticmethod
-    async def list_expired(session: AsyncSession, *, now: datetime) -> list[Approval]:
+    async def list_expired(
+        session: AsyncSession, *, now: datetime, limit: int = 100
+    ) -> list[Approval]:
         result = await session.execute(
-            select(Approval).where(Approval.status == "pending", Approval.expires_at <= now)
+            select(Approval)
+            .where(Approval.status == "pending", Approval.expires_at <= now)
+            .order_by(Approval.expires_at.asc(), Approval.id.asc())
+            .limit(limit)
         )
         return list(result.scalars().all())
 

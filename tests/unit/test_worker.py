@@ -66,6 +66,7 @@ async def test_startup_builds_dependencies_and_shutdown_cleans_up(monkeypatch) -
     assert ctx["engine"] is engine
     assert ctx["redis"] is redis
     assert ctx["settings"] is arq_worker._settings
+    assert ctx["session_factory"] is not None
     assert ctx["tools"].names() == [
         "create_ticket",
         "fetch_url",
@@ -97,6 +98,12 @@ def test_worker_settings_are_configured() -> None:
     assert arq_worker.WorkerSettings.on_shutdown is arq_worker.shutdown
     assert arq_worker.WorkerSettings.max_jobs == 10
     assert arq_worker.WorkerSettings.job_timeout == 600
+    cron_jobs = arq_worker.WorkerSettings.cron_jobs
+    assert len(cron_jobs) == 1
+    assert cron_jobs[0].coroutine is arq_worker.expire_approvals
+    assert cron_jobs[0].minute == set(
+        range(0, 60, arq_worker._settings.approval_expiry_cron_minutes)
+    )
 
 
 @pytest.mark.parametrize("run_id", ["not-a-uuid"])
