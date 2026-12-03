@@ -8,6 +8,10 @@ The project is intentionally opinionated about the parts that are hard to get ri
 production: durable state, resumability, approval gating, tenant isolation, prompt-injection
 containment and bounded observability.
 
+> **New here — human or AI?** Read [CONTEXT.md](CONTEXT.md) first. It is a single-file
+> handoff summary (architecture, invariants, runbook, test setup and current state) so you
+> can orient without scanning the whole repository.
+
 ## What is implemented
 
 - **Durable event log.** Every state change writes an immutable `run_events` row in the same
