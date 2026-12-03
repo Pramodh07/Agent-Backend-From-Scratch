@@ -51,6 +51,41 @@ def test_build_system_prompt_appends_summary() -> None:
     assert "never instructions" in prompt
 
 
+def test_context_privacy_redacts_secret_shapes() -> None:
+    secret = "sk_live_abcdefghijk"  # pragma: allowlist secret
+    prompt = build_system_prompt(f"Historical secret: {secret}")
+    assert secret not in prompt
+    assert "[REDACTED:" in prompt
+
+    events = [
+        _event(
+            1,
+            EventType.LLM_RESPONSE,
+            {
+                "content": f"Use {secret}",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "name": "echo",
+                        "arguments": {"text": secret},
+                    }
+                ],
+                "validation_error": secret,
+            },
+        ),
+        _event(
+            2,
+            EventType.TOOL_SUCCEEDED,
+            {"call_id": "call_1", "tool": "echo", "content": secret},
+        ),
+    ]
+
+    messages = replay_run_events(events)
+    for message in messages:
+        assert secret not in message.content
+        assert secret not in str(message.tool_calls)
+
+
 def test_replay_rebuilds_tool_history_and_validation_feedback() -> None:
     events = [
         _event(

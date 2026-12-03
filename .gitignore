@@ -1,11 +1,20 @@
 # Python
 __pycache__/
 *.py[cod]
+*$py.class
+*.so
+.Python
 .venv/
 .venv*/
 *.egg-info/
 dist/
 build/
+pip-wheel-metadata/
+
+# Testing and coverage
+.tox/
+.nox/
+.hypothesis/
 
 # Tooling
 .pytest_cache/
@@ -13,8 +22,10 @@ build/
 .ruff_cache/
 .coverage
 .coverage.*
+.opencode/
 htmlcov/
 coverage.xml
+site/
 
 # Secrets / local config
 .env
@@ -22,15 +33,32 @@ coverage.xml
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+credentials.json
+service-account*.json
 
 # Local services
 pgdata/
 pgdata*/
 redis-data/
 dump.rdb
+*.db
+*.sqlite
+*.sqlite3
 
 # Editors / OS
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
+*.swp
+*.swo
+*~
+
+# Logs and temporary files
+*.log
+logs/
+.cache/
+tmp/
+temp/
