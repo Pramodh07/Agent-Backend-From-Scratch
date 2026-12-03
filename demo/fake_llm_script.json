@@ -1,0 +1,56 @@
+{
+  "responses": [
+    {
+      "when_tool_results": 0,
+      "content": "I will search for password-reset guidance first.",
+      "tool_calls": [
+        {
+          "id": "call_demo_search",
+          "name": "web_search",
+          "arguments": {
+            "query": "password reset best practices",
+            "max_results": 3
+          }
+        }
+      ],
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 40
+      },
+      "model": "fake-model",
+      "stop_reason": "tool_use"
+    },
+    {
+      "when_tool_results": 1,
+      "content": "The search returned useful material. I will create a follow-up ticket, which needs human approval.",
+      "tool_calls": [
+        {
+          "id": "call_demo_ticket",
+          "name": "create_ticket",
+          "arguments": {
+            "subject": "Password reset follow-up",
+            "body": "The customer asked how to reset their password. Search results were reviewed; a support agent should follow up.",
+            "priority": "medium",
+            "requester_email": "customer@example.com"
+          }
+        }
+      ],
+      "usage": {
+        "input_tokens": 220,
+        "output_tokens": 60
+      },
+      "model": "fake-model",
+      "stop_reason": "tool_use"
+    },
+    {
+      "when_tool_results": 2,
+      "content": "{\"answer\": \"I found password-reset guidance and created a follow-up ticket after human approval.\", \"sources\": [\"https://example.com/search/password+reset+best+practices\"], \"confidence\": \"high\"}",
+      "usage": {
+        "input_tokens": 320,
+        "output_tokens": 80
+      },
+      "model": "fake-model",
+      "stop_reason": "end_turn"
+    }
+  ]
+}

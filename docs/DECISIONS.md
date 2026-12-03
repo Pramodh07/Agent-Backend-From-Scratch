@@ -290,3 +290,36 @@ from one request leaking into the next worker task.
 **Verification:** integration tests use an in-memory span exporter to assert parent/child
 relationships and attributes, compare Prometheus counters before/after a real executor run,
 and assert structured logs contain bound request/run identifiers and redacted secrets.
+
+## D22 — Compose runs migrations as a gate; the worker disables the HTTP healthcheck
+
+**Decision:** `docker-compose.yml` adds `migrate`, `api` and `worker` services. `migrate`
+runs `alembic upgrade head` once and exits; `api` and `worker` use
+`service_completed_successfully` plus PostgreSQL/Redis/mock-API health conditions. The
+worker and migrate services disable the image's HTTP healthcheck because they do not serve
+`/health/live`; the API keeps it.
+
+**Alternatives:** migrate inside the API lifespan, or give the worker a fake HTTP endpoint.
+
+**Reason:** one-shot migration matches D8, avoids replica races and fails the stack before a
+partially migrated API accepts traffic. Disabling an inherited healthcheck that cannot pass
+prevents Compose from marking a healthy worker as unhealthy.
+
+## D23 — The demo is an HTTP-only client; dependencies are pinned exactly
+
+**Decision:** `app/demo.py` uses `httpx` only, streams SSE, approves the write tool and
+prints the final run summary. It does not import application internals, so it is also a
+minimal contract example. `demo/fake_llm_script.json` makes the flow deterministic with the
+fake provider. Direct dependencies in `pyproject.toml` are pinned to exact versions that
+match `uv.lock`; transitive versions remain locked by `uv.lock`.
+
+**Alternatives:** import the service layer in the demo, or keep version ranges and rely on
+the lock file alone.
+
+**Reason:** an HTTP-only demo proves the public API rather than bypassing it, and runs
+against both Compose and a local uvicorn. Exact direct pins make the direct dependency set
+auditable; the lock file still provides reproducible transitive resolution.
+
+**Verification:** `make demo` (or `python -m app.demo --api-key …`) against the Compose
+stack; `tests/e2e/test_end_to_end.py` drives the same API flow with an inline enqueuer; an
+opt-in `live` provider smoke test is skipped without `LIVE_LLM_API_KEY`.
